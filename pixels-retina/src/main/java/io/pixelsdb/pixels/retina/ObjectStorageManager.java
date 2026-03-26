@@ -1,0 +1,142 @@
+/*
+ * Copyright 2025 PixelsDB.
+ *
+ * This file is part of Pixels.
+ *
+ * Pixels is free software: you can redistribute it and/or modify
+ * it under the terms of the Affero GNU General Public License as
+ * published by the Free Software Foundation, either version 3 of
+ * the License, or (at your option) any later version.
+ *
+ * Pixels is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * Affero GNU General Public License for more details.
+ *
+ * You should have received a copy of the Affero GNU General Public
+ * License along with Pixels.  If not, see
+ * <https://www.gnu.org/licenses/>.
+ */
+package io.pixelsdb.pixels.retina;
+
+import io.pixelsdb.pixels.common.exception.RetinaException;
+import io.pixelsdb.pixels.common.physical.*;
+import io.pixelsdb.pixels.common.utils.ConfigFactory;
+
+import java.io.IOException;
+import java.nio.ByteBuffer;
+
+/**
+ * ObjectStorageManager manages the interaction with object storage systems like S3 or MinIO.
+ */
+public class ObjectStorageManager
+{
+    private static volatile ObjectStorageManager instance;
+    private final Storage storage;
+    private final String path;
+    private String idPrefix;
+
+    private ObjectStorageManager() throws RetinaException
+    {
+        ConfigFactory config = ConfigFactory.Instance();
+        String folder = config.getProperty("retina.buffer.object.storage.folder");
+        if (!folder.endsWith("/"))
+        {
+            folder += "/";
+        }
+        this.path = folder;
+
+        String storageScheme = config.getProperty("retina.buffer.object.storage.scheme");
+        try
+        {
+            switch(storageScheme)
+            {
+                case "s3":
+                    this.storage = StorageFactory.Instance().getStorage(Storage.Scheme.s3);
+                    break;
+                case "minio":
+                    this.storage = StorageFactory.Instance().getStorage(Storage.Scheme.minio);
+                    break;
+                default:
+                    throw new RetinaException("Unsupported storage scheme: " + storageScheme);
+            }
+        } catch (IOException e)
+        {
+            throw new RetinaException("Failed to get storage", e);
+        }
+    }
+
+    public static ObjectStorageManager Instance() throws RetinaException
+    {
+        if (instance == null)
+        {
+            synchronized (ObjectStorageManager.class)
+            {
+                if (instance == null)
+                {
+                    instance = new ObjectStorageManager();
+                }
+            }
+        }
+        return instance;
+    }
+
+    private String buildKey(long tableId, long entryId)
+    {
+        return this.path + String.format("%d/%s%d", tableId, idPrefix, entryId);
+    }
+
+    public void setIdPrefix(String idPrefix)
+    {
+        this.idPrefix = idPrefix;
+    }
+
+    public void write(long tableId, long entryId, byte[] data) throws RetinaException
+    {
+        String key = buildKey(tableId, entryId);
+        try (PhysicalWriter writer = PhysicalWriterUtil.newPhysicalWriter(this.storage, key, true))
+        {
+            writer.append(data, 0, data.length);
+        } catch (IOException e)
+        {
+            throw new RetinaException("Failed to write data to object storage", e);
+        }
+    }
+
+    public ByteBuffer read(long tableId, long entryId) throws RetinaException
+    {
+        String key = buildKey(tableId, entryId);
+        try (PhysicalReader reader = PhysicalReaderUtil.newPhysicalReader(this.storage, key))
+        {
+            int length = (int) reader.getFileLength();
+            return reader.readFully(length);
+        } catch (IOException e)
+        {
+            throw new RetinaException("Failed to read data from object storage", e);
+        }
+    }
+
+    public boolean exist(long tableId, long entryId) throws RetinaException
+    {
+        try
+        {
+            String key = buildKey(tableId, entryId);
+            return this.storage.exists(key);
+        } catch (IOException e)
+        {
+            throw new RetinaException("Failed to check existence in object storage", e);
+        }
+    }
+
+    public void delete(long tableId, long entryId) throws RetinaException
+    {
+        try
+        {
+            String key = buildKey(tableId, entryId);
+            this.storage.delete(key,false);
+        } catch (IOException e)
+        {
+            throw new RetinaException("Failed to delete data from object storage", e);
+        }
+    }
+}
