@@ -97,30 +97,42 @@ public class TestCritBitIndex
     @Test
     public void testPerformance() throws SinglePointIndexException
     {
-        long startTime = System.currentTimeMillis();
-        for (long i = 0; i < 1000000L; ++i)
+        final long totalEntries = 100000000L;
+        final int batchSize = 1000000;
+        long putTime = 0L;
+        long updateTime = 0L;
+        long deleteTime = 0L;
+        for (long batchStart = 0; batchStart < totalEntries; batchStart += batchSize)
         {
-            IndexProto.IndexKey key = createIndexKey("key" + i, 1000L);
-            uniqueIndex.putEntry(key, i);
+            long batchEnd = Math.min(batchStart + batchSize, totalEntries);
+            long startTime = System.currentTimeMillis();
+            for (long i = batchStart; i < batchEnd; ++i)
+            {
+                IndexProto.IndexKey key = createIndexKey("key" + i, 1000L);
+                uniqueIndex.putEntry(key, i);
+            }
+            putTime += System.currentTimeMillis() - startTime;
+            startTime = System.currentTimeMillis();
+            for (long i = batchStart; i < batchEnd; ++i)
+            {
+                IndexProto.IndexKey key = createIndexKey("key" + i, 1001L);
+                uniqueIndex.updatePrimaryEntry(key, i + 1);
+            }
+            updateTime += System.currentTimeMillis() - startTime;
+            List<IndexProto.IndexKey> indexKeys = new ArrayList<>((int) (batchEnd - batchStart));
+            startTime = System.currentTimeMillis();
+            for (long i = batchStart; i < batchEnd; ++i)
+            {
+                IndexProto.IndexKey key = createIndexKey("key" + i, 1002L);
+                indexKeys.add(key);
+                uniqueIndex.deleteEntry(key);
+            }
+            deleteTime += System.currentTimeMillis() - startTime;
+            uniqueIndex.purgeEntries(indexKeys);
         }
-        System.out.println("put 1M entries in: " + (System.currentTimeMillis() - startTime) + " ms");
-        startTime = System.currentTimeMillis();
-        for (long i = 0; i < 1000000L; ++i)
-        {
-            IndexProto.IndexKey key = createIndexKey("key" + i, 1001L);
-            uniqueIndex.updatePrimaryEntry(key, i+1);
-        }
-        System.out.println("update 1M entries in: " + (System.currentTimeMillis() - startTime) + " ms");
-        List<IndexProto.IndexKey> indexKeys = new ArrayList<>(1000000);
-        startTime = System.currentTimeMillis();
-        for (long i = 0; i < 1000000L; ++i)
-        {
-            IndexProto.IndexKey key = createIndexKey("key" + i, 1002L);
-            indexKeys.add(key);
-            uniqueIndex.deleteEntry(key);
-        }
-        System.out.println("delete 1M entries in: " + (System.currentTimeMillis() - startTime) + " ms");
-        uniqueIndex.purgeEntries(indexKeys);
+        System.out.println("put 100M entries in: " + putTime + " ms");
+        System.out.println("update 100M entries in: " + updateTime + " ms");
+        System.out.println("delete 100M entries in: " + deleteTime + " ms");
     }
 
     @Test
